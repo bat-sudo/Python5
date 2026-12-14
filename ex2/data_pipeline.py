@@ -1,119 +1,92 @@
-import typing
 from abc import ABC, abstractmethod
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class DataProcessor(ABC):
     def __init__(self) -> None:
-        self.data: list[str] = []
-        self.name = (
-            self.__class__.__name__.
-            replace("Processor", " Processor"))
-        self.rank: int = -1
-        self.total: int = 0
-
-    def get_data(self) -> list[str]:
-        return self.data
-
-    def get_total(self) -> int:
-        return self.total
-
-    def get_name(self) -> str:
-        return self.name
+        self.ingest_list: list[tuple[int, str]] = []
+        self.rank = 0
 
     @abstractmethod
-    def validate(self, data: typing.Any) -> bool:
-        pass
+    def validate(self, data: Any) -> bool:
+        ...
 
     @abstractmethod
-    def ingest(self, data: typing.Any) -> None:
-        pass
+    def ingest(self, data: Any) -> None:
+        ...
 
     def output(self) -> tuple[int, str]:
-        self.rank += 1
-        return self.rank, self.data.pop(0)
-
-    def add_data(self, data: str) -> None:
-        self.data.append(data)
-        self.total += 1
+        return self.ingest_list.pop(0)
 
 
 class NumericProcessor(DataProcessor):
-    def validate(self, data: typing.Any) -> bool:
+    def validate(self, data: Any) -> bool:
         if isinstance(data, bool):
             return False
         if isinstance(data, (int, float)):
             return True
         elif isinstance(data, list):
-            for element in data:
-                if (not isinstance(element, (int, float)) or
-                        isinstance(element, bool)):
+            for item in data:
+                if (not isinstance(item, (int, float)) or
+                        isinstance(item, bool)):
                     return False
             return True
-        else:
-            return False
+        return False
 
-    def ingest(self, data: int | float | list[int | float]) -> None:
-        if self.validate(data):
-            if isinstance(data, list):
-                for element in data:
-                    self.add_data(str(element))
-            else:
-                self.add_data(str(data))
-        else:
+    def ingest(self, data: Any) -> None:
+        if not self.validate(data):
             raise TypeError("Improper numeric data")
+        insert = data if isinstance(data, list) else [data]
+        for item in insert:
+            self.ingest_list.append((self.rank, str(item)))
+            self.rank += 1
 
 
 class TextProcessor(DataProcessor):
-    def validate(self, data: typing.Any) -> bool:
+    def validate(self, data: Any) -> bool:
         if isinstance(data, str):
             return True
         elif isinstance(data, list):
-            for element in data:
-                if not isinstance(element, str):
+            for item in data:
+                if not isinstance(item, str):
                     return False
             return True
-        else:
-            return False
+        return False
 
-    def ingest(self, data: str | list[str]) -> None:
-        if self.validate(data):
-            if isinstance(data, list):
-                for element in data:
-                    self.add_data(element)
-            else:
-                self.add_data(data)
-        else:
-            raise TypeError("Improper string data")
+    def ingest(self, data: Any) -> None:
+        if not self.validate(data):
+            raise TypeError("Invalid string data")
+        insert = data if isinstance(data, list) else [data]
+        for item in insert:
+            self.ingest_list.append((self.rank, item))
+            self.rank += 1
 
 
 class LogProcessor(DataProcessor):
-    def validate(self, data: typing.Any) -> bool:
+    def validate(self, data: Any) -> bool:
         if isinstance(data, dict):
             for key, value in data.items():
                 if not isinstance(key, str) or not isinstance(value, str):
                     return False
             return True
         elif isinstance(data, list):
-            for element in data:
-                if not isinstance(element, dict):
+            for item in data:
+                if not isinstance(item, dict):
                     return False
-                for key, value in element.items():
+                for key, value in item.items():
                     if not isinstance(key, str) or not isinstance(value, str):
                         return False
             return True
-        else:
-            return False
+        return False
 
-    def ingest(self, data: dict[str, str] | list[dict[str, str]]) -> None:
-        if self.validate(data):
-            if isinstance(data, list):
-                for element in data:
-                    self.add_data(": ".join(element.values()))
-            else:
-                self.add_data(": ".join(data.values()))
-        else:
+    def ingest(self, data: Any) -> None:
+        if not self.validate(data):
             raise TypeError("Improper dict data")
+        insert = data if isinstance(data, list) else [data]
+        for item in insert:
+            formatted = ": ".join(item.values())
+            self.ingest_list.append((self.rank, formatted))
+            self.rank += 1
 
 
 class ExportPlugin(Protocol):
@@ -123,17 +96,20 @@ class ExportPlugin(Protocol):
 
 class CSVPlugin:
     def process_output(self, data: list[tuple[int, str]]) -> None:
+        lst: list[str] = []
+        for i, val in data:
+            lst.append(val)
         print("CSV output:")
-        print(",".join(value for _, value in data))
+        print(",".join(lst))
 
 
 class JSONPlugin:
     def process_output(self, data: list[tuple[int, str]]) -> None:
+        lst: list[str] = []
+        for i, val in data:
+            lst.append(f'"item_{i}": "{val}"')
         print("JSON output:")
-        print("{" +
-              ", ".join(f'"item_{str(key)}": "{value}"'
-                        for key, value in data)
-              + "}")
+        print("{" + ", ".join(lst) + "}")
 
 
 class DataStream:
@@ -143,44 +119,46 @@ class DataStream:
     def register_processor(self, proc: DataProcessor) -> None:
         self.processors.append(proc)
 
-    def process_stream(self, stream: list[typing.Any]) -> None:
-        for data in stream:
-            for process in self.processors:
-                if process.validate(data):
-                    process.ingest(data)
+    def process_stream(self, data_stream: list[Any]) -> None:
+        for data in data_stream:
+            for processor in self.processors:
+                if processor.validate(data):
+                    processor.ingest(data)
                     break
             else:
-                print("DataStream error - "
-                      "Can't process element in stream:", data)
+                print(f"DataStream error - "
+                      f"Can't process element in stream: {data}")
 
     def print_processors_stats(self) -> None:
-        print()
-        print("=== DataStream statistics ===")
+        print("== DataStream statistics ==")
         if not self.processors:
-            print("No processors found, no data")
-            return
-        for processor in self.processors:
-            print(f"{processor.get_name()}:"
-                  f" total {processor.get_total()} items processed,"
-                  f" remaining {len(processor.get_data())} on processor")
+            print("No processor found, no data")
+        else:
+            for processor in self.processors:
+                name = processor.__class__.__name__.replace(
+                        "Processor", " Processor")
+                print(f"{name}: total "
+                      f"{processor.rank} items processed, remaining "
+                      f"{len(processor.ingest_list)} on processor")
+        print()
 
-    def output_pipeline(self, nb: int, plugin: ExportPlugin) -> None:
+    def output_pipeline(self, max: int, plugin: ExportPlugin) -> None:
         for proc in self.processors:
-            pipe: list[tuple[int, str]] = []
-            for _ in range(nb):
-                if not proc.get_data():
+            lst: list[tuple[int, str]] = []
+            for i in range(max):
+                if not proc.ingest_list:
                     break
-                pipe.append(proc.output())
-            if pipe:
-                plugin.process_output(pipe)
+                lst.append(proc.output())
+            if lst:
+                plugin.process_output(lst)
 
 
 def main() -> None:
-    num_proc = NumericProcessor()
-    log_proc = LogProcessor()
-    text_proc = TextProcessor()
+    num = NumericProcessor()
+    log = LogProcessor()
+    text = TextProcessor()
 
-    data_batch1: list[typing.Any] = [
+    fir_list: list[Any] = [
         'Hello world',
         [3.14, -1, 2.71],
         [{'log_level': 'WARNING',
@@ -191,7 +169,7 @@ def main() -> None:
         ['Hi', 'five']
     ]
 
-    data_batch2: list[typing.Any] = [
+    sec_list: list[Any] = [
         21,
         ['I love AI', 'LLMs are wonderful', 'Stay healthy'],
         [
@@ -204,28 +182,30 @@ def main() -> None:
         'World hello'
     ]
 
-    print("=== Code Nexus - Data Pipeline ===\n")
+    print("=== Code Nexus - Data Pipeline ===")
+    print()
     print("Initialize Data Stream...")
     data_stream = DataStream()
     data_stream.print_processors_stats()
+    print("Registering Processors")
+    data_stream.register_processor(num)
+    data_stream.register_processor(text)
+    data_stream.register_processor(log)
 
-    print("\nRegistering Processors")
-    data_stream.register_processor(num_proc)
-    data_stream.register_processor(text_proc)
-    data_stream.register_processor(log_proc)
-
-    print("\nSend first batch of data on stream:", data_batch1)
-    data_stream.process_stream(data_batch1)
+    print()
+    print("Send first batch of data on stream:", fir_list)
+    data_stream.process_stream(fir_list)
     data_stream.print_processors_stats()
 
-    print("\nSend 3 processed data from each processor to a CSV plugin")
+    print("Send 3 processed data from each processor to a CSV plugin")
     data_stream.output_pipeline(3, CSVPlugin())
 
-    print("\nSend another batch of data:", data_batch2)
-    data_stream.process_stream(data_batch2)
+    print()
+    print("Send another batch of data:", sec_list)
+    data_stream.process_stream(sec_list)
     data_stream.print_processors_stats()
 
-    print("\nSend 5 processed data from each processor to a JSON plugin")
+    print("Send 5 processed data from each processor to a JSON plugin")
     data_stream.output_pipeline(5, JSONPlugin())
     data_stream.print_processors_stats()
 

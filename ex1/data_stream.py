@@ -1,122 +1,92 @@
-import typing
 from abc import ABC, abstractmethod
+from typing import Any
 
 
 class DataProcessor(ABC):
     def __init__(self) -> None:
-        self.data: list[str] = []
-        self.name = (
-            self.__class__.__name__.
-            replace("Processor", " Processor"))
-        self.rank: int = -1
-        self.total: int = 0
-
-    def get_data(self) -> list[str]:
-        return self.data
-
-    def get_total(self) -> int:
-        return self.total
-
-    def get_name(self) -> str:
-        return self.name
+        self.ingest_list: list[tuple[int, str]] = []
+        self.rank = 0
 
     @abstractmethod
-    def validate(self, data: typing.Any) -> bool:
-        pass
+    def validate(self, data: Any) -> bool:
+        ...
 
     @abstractmethod
-    def ingest(self, data: typing.Any) -> None:
-        pass
+    def ingest(self, data: Any) -> None:
+        ...
 
     def output(self) -> tuple[int, str]:
-        self.rank += 1
-        return self.rank, self.data.pop(0)
-
-    def add_data(self, data: str) -> None:
-        self.data.append(data)
-        self.total += 1
-
-    def consume(self, output_times: int) -> None:
-        for _ in range(output_times):
-            self.output()
+        return self.ingest_list.pop(0)
 
 
 class NumericProcessor(DataProcessor):
-    def validate(self, data: typing.Any) -> bool:
+    def validate(self, data: Any) -> bool:
         if isinstance(data, bool):
             return False
         if isinstance(data, (int, float)):
             return True
         elif isinstance(data, list):
-            for element in data:
-                if (not isinstance(element, (int, float)) or
-                        isinstance(element, bool)):
+            for item in data:
+                if (not isinstance(item, (int, float)) or
+                        isinstance(item, bool)):
                     return False
             return True
-        else:
-            return False
+        return False
 
-    def ingest(self, data: int | float | list[int | float]) -> None:
-        if self.validate(data):
-            if isinstance(data, list):
-                for element in data:
-                    self.add_data(str(element))
-            else:
-                self.add_data(str(data))
-        else:
-            raise TypeError('Improper numeric data')
+    def ingest(self, data: Any) -> None:
+        if not self.validate(data):
+            raise TypeError("Improper numeric data")
+        insert = data if isinstance(data, list) else [data]
+        for item in insert:
+            self.ingest_list.append((self.rank, str(item)))
+            self.rank += 1
 
 
 class TextProcessor(DataProcessor):
-    def validate(self, data: typing.Any) -> bool:
+    def validate(self, data: Any) -> bool:
         if isinstance(data, str):
             return True
         elif isinstance(data, list):
-            for element in data:
-                if not isinstance(element, str):
+            for item in data:
+                if not isinstance(item, str):
                     return False
             return True
-        else:
-            return False
+        return False
 
-    def ingest(self, data: str | list[str]) -> None:
-        if self.validate(data):
-            if isinstance(data, list):
-                for element in data:
-                    self.add_data(element)
-            else:
-                self.add_data(data)
-        else:
-            raise TypeError('Improper string data')
+    def ingest(self, data: Any) -> None:
+        if not self.validate(data):
+            raise TypeError("Invalid string data")
+        insert = data if isinstance(data, list) else [data]
+        for item in insert:
+            self.ingest_list.append((self.rank, item))
+            self.rank += 1
 
 
 class LogProcessor(DataProcessor):
-    def validate(self, data: typing.Any) -> bool:
+    def validate(self, data: Any) -> bool:
         if isinstance(data, dict):
             for key, value in data.items():
                 if not isinstance(key, str) or not isinstance(value, str):
                     return False
             return True
         elif isinstance(data, list):
-            for element in data:
-                if not isinstance(element, dict):
+            for item in data:
+                if not isinstance(item, dict):
                     return False
-                for key, value in element.items():
+                for key, value in item.items():
                     if not isinstance(key, str) or not isinstance(value, str):
                         return False
             return True
-        else:
-            return False
+        return False
 
-    def ingest(self, data: dict[str, str] | list[dict[str, str]]) -> None:
-        if self.validate(data):
-            if isinstance(data, list):
-                for element in data:
-                    self.add_data(': '.join(element.values()))
-            else:
-                self.add_data(': '.join(data.values()))
-        else:
-            raise TypeError('Improper dict data')
+    def ingest(self, data: Any) -> None:
+        if not self.validate(data):
+            raise TypeError("Improper dict data")
+        insert = data if isinstance(data, list) else [data]
+        for item in insert:
+            formatted = ": ".join(item.values())
+            self.ingest_list.append((self.rank, formatted))
+            self.rank += 1
 
 
 class DataStream:
@@ -126,32 +96,33 @@ class DataStream:
     def register_processor(self, proc: DataProcessor) -> None:
         self.processors.append(proc)
 
-    def process_stream(self, stream: list[typing.Any]) -> None:
-        for data in stream:
-            for process in self.processors:
-                if process.validate(data):
-                    process.ingest(data)
+    def process_stream(self, data_stream: list[Any]) -> None:
+        for data in data_stream:
+            for processor in self.processors:
+                if processor.validate(data):
+                    processor.ingest(data)
                     break
             else:
-                print("DataStream error - "
-                      "Can't process element in stream:", data)
+                print(f"DataStream error - "
+                      f"Can't process element in stream: {data}")
 
     def print_processors_stats(self) -> None:
-        print("=== DataStream statistics ===")
+        print("== DataStream statistics ==")
         if not self.processors:
-            print("No processors found, no data")
-        for processor in self.processors:
-            print(f"{processor.get_name()}:"
-                  f" total {processor.get_total()} items processed,"
-                  f" remaining {len(processor.get_data())} on processor")
+            print("No processor found, no data")
+        else:
+            for processor in self.processors:
+                name = processor.__class__.__name__.replace(
+                        "Processor", " Processor")
+                print(f"{name}: total "
+                      f"{processor.rank} items processed, remaining "
+                      f"{len(processor.ingest_list)} on processor")
 
 
 def main() -> None:
-    num_proc = NumericProcessor()
-    log_proc = LogProcessor()
-    text_proc = TextProcessor()
+    num = NumericProcessor()
 
-    data_batch1 = [
+    data_list = [
         'Hello world',
         [3.14, -1, 2.71],
         [{'log_level': 'WARNING',
@@ -162,30 +133,37 @@ def main() -> None:
         ['Hi', 'five']
     ]
 
-    print("=== Code Nexus - Data Stream ===\n")
+    print("=== Code Nexus - Data Stream ===")
     print("Initialize Data Stream...")
     data_stream = DataStream()
     data_stream.print_processors_stats()
-
-    print("\nRegistering Numeric Processor")
     print()
-    data_stream.register_processor(num_proc)
+    print("Registering Numeric Processor")
+    print()
+    data_stream.register_processor(num)
 
-    print("Send first batch of data on stream:", data_batch1)
-    data_stream.process_stream(data_batch1)
+    print("Send first batch of data on stream:", data_list)
+    data_stream.process_stream(data_list)
     data_stream.print_processors_stats()
 
-    print("\nRegistering other data processors"
-          "\nSend the same batch again")
-    data_stream.register_processor(text_proc)
-    data_stream.register_processor(log_proc)
-    data_stream.process_stream(data_batch1)
+    text = TextProcessor()
+    log = LogProcessor()
+    print()
+    print("Registering other data processors")
+    print()
+    print("Send the same batch again")
+    data_stream.register_processor(text)
+    data_stream.register_processor(log)
+    data_stream.process_stream(data_list)
     data_stream.print_processors_stats()
-    print("\nConsume some elements from the data "
+    print()
+    print("Consume some elements from the data "
           "processors: Numeric 3, Text 2, Log 1")
-    num_proc.consume(3)
-    text_proc.consume(2)
-    log_proc.output()
+    for i in range(3):
+        num.output()
+    for i in range(2):
+        text.output()
+    log.output()
     data_stream.print_processors_stats()
 
 
